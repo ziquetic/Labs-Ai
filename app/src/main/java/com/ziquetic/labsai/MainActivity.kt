@@ -80,14 +80,7 @@ private fun LabsApp() {
                 )
                 imagesScreen -> ImagesScreen(onBack = { imagesScreen = false })
                 else -> Box(Modifier.weight(1f).fillMaxWidth()) {
-                    Column(
-                        Modifier.align(Alignment.Center),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text("Labs", color = White, fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.height(8.dp))
-                        Text("What can I help with?", color = Muted, fontSize = 15.sp)
-                    }
+                    // Intentionally keep the conversation canvas empty, matching the supplied reference.
                     Composer(
                         message = message,
                         onMessageChange = { message = it },
