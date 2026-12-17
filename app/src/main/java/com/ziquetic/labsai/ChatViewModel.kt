@@ -18,6 +18,7 @@ import com.ziquetic.labsai.data.Chat
 import com.ziquetic.labsai.data.ChatMessage
 import com.ziquetic.labsai.data.ChatStore
 import com.ziquetic.labsai.data.LabModel
+import com.ziquetic.labsai.data.SettingsValues
 import com.ziquetic.labsai.data.ModelStore
 import com.ziquetic.labsai.data.Role
 import com.ziquetic.labsai.util.Media
@@ -96,18 +97,32 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     fun selectModel(model: LabModel) {
         AppSettings.update { it.copy(selectedModel = model) }
-        if (model == LabModel.IMAGES) pending = pending.filter { it.kind != "image" }
+        if (model == LabModel.IMAGES) {
+            // Lab Images works with one photo at a time (the one to edit); text files don't apply.
+            val keep = pending.firstOrNull { it.kind == "image" }
+            pending.filter { it !== keep }.forEach { a -> a.path?.let { ChatStore.mediaFile(it).delete() } }
+            pending = listOfNotNull(keep)
+        }
     }
 
     // ---- Attachments ------------------------------------------------------------------------
     fun attachImage(uri: Uri) {
         viewModelScope.launch {
-            if (pending.count { it.kind == "image" } >= 4) {
+            val single = selectedModel == LabModel.IMAGES
+            if (!single && pending.count { it.kind == "image" } >= 4) {
                 _events.tryEmit("Ek baar me max 4 photos")
                 return@launch
             }
             val att = withContext(Dispatchers.IO) { Media.importImage(getApplication(), uri) }
-            if (att == null) _events.tryEmit("Photo load nahi ho payi") else pending = pending + att
+            when {
+                att == null -> _events.tryEmit("Photo load nahi ho payi")
+                single -> {
+                    // New photo replaces the earlier one.
+                    pending.forEach { a -> a.path?.let { ChatStore.mediaFile(it).delete() } }
+                    pending = listOf(att)
+                }
+                else -> pending = pending + att
+            }
         }
     }
 
@@ -130,6 +145,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val atts = pending
         if (text.isEmpty() && atts.isEmpty()) return
         val model = selectedModel
+        if (model == LabModel.IMAGES && text.isEmpty()) {
+            _events.tryEmit("Pehle likho ki kya banana ya kya change karna hai")
+            return
+        }
+        val imageAtts = if (model == LabModel.IMAGES) atts.filter { it.kind == "image" }.take(1) else atts
 
         val chatId = currentChatId ?: UUID.randomUUID().toString().also {
             currentChatId = it
@@ -138,7 +158,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val userMsg = ChatMessage(
             role = Role.USER,
             text = text,
-            attachments = if (model == LabModel.IMAGES) emptyList() else atts,
+            attachments = imageAtts,
             kind = if (model == LabModel.IMAGES) "image" else "chat"
         )
         val baseCount = messages.size
@@ -149,7 +169,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
         when (model) {
             LabModel.MINI -> runChat(chatId, userMsg, baseCount)
-            LabModel.IMAGES -> runImage(chatId, text)
+            LabModel.IMAGES -> runImage(chatId, userMsg)
         }
     }
 
@@ -163,10 +183,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val chatId = currentChatId ?: return
         messages = messages.subList(0, userIdx + 1).toList()
         persist(chatId)
-        if (userMsg.kind == "image") runImage(chatId, userMsg.text) else runChat(chatId, userMsg, userIdx)
+        if (userMsg.kind == "image") runImage(chatId, userMsg) else runChat(chatId, userMsg, userIdx)
     }
 
     fun stop() {
+        if (genJob?.isActive == true) runner.cancelGeneration()
         genJob?.cancel()
     }
 
@@ -296,20 +317,34 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         return parts
     }
 
-    // ---- Image generation -------------------------------------------------------------------
-    private fun runImage(chatId: String, prompt: String) {
+    // ---- Image generation / photo edit -------------------------------------------------------
+    private fun runImage(chatId: String, userMsg: ChatMessage) {
         genJob = viewModelScope.launch {
             isGenerating = true
-            statusText = "Image ban rahi hai… (10-40 sec)"
             try {
                 val s = AppSettings.state.value
-                val bytes = ImageGen.generate(prompt, s.imageModel, s.imageToken) { statusText = it }
+                val photo = userMsg.attachments.firstOrNull { it.kind == "image" }?.let { a ->
+                    a.path?.let { ChatStore.mediaFile(it) }?.takeIf { it.exists() }
+                        ?: throw IllegalStateException("Photo file nahi mili. Dobara upload karo.")
+                }
+                val isEdit = photo != null
+
+                // 1) Understand the (Hindi/Hinglish) request -> clear English prompt.
+                val finalPrompt = improvePrompt(userMsg.text, isEdit, s)
+
+                // 2) Generate or edit online.
+                statusText = if (isEdit) "Photo edit ho rahi hai… (1-2 min lag sakta hai)" else "Image ban rahi hai… (10-40 sec)"
+                val bytes = if (photo != null) {
+                    ImageGen.edit(photo, finalPrompt, s.imageToken) { statusText = it }
+                } else {
+                    ImageGen.generate(finalPrompt, s.imageModel, s.imageToken) { statusText = it }
+                }
                 val file: File = withContext(Dispatchers.IO) {
                     ChatStore.newMediaFile("gen").also { it.writeBytes(bytes) }
                 }
                 messages = messages + ChatMessage(
                     role = Role.ASSISTANT,
-                    text = prompt,
+                    text = finalPrompt,
                     kind = "image",
                     attachments = listOf(Attachment(kind = "image", name = "generated.jpg", path = file.name))
                 )
@@ -332,6 +367,39 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Lets Lab Mini (Gemma) turn the user's Hindi/Hinglish request into a precise English prompt,
+     * because the online image models only understand English well. Falls back to the user's own
+     * words if the model isn't downloaded, the setting is off, or anything goes wrong.
+     */
+    private suspend fun improvePrompt(request: String, isEdit: Boolean, s: SettingsValues): String {
+        if (!s.enhancePrompt) return request
+        val spec = ModelStore.GEMMA
+        if (!ModelStore.isReady(spec)) {
+            _events.tryEmit("Tip: Lab Mini download karoge to Hinglish instruction behtar samjhegi")
+            return request
+        }
+        return try {
+            if (!runner.isLoaded) statusText = "Lab Mini load ho raha hai… (pehli baar 10-30 sec)"
+            runner.ensureLoaded(ModelStore.file(spec).path, s.processor)
+            statusText = "Tumhari instruction samajh raha hu…"
+            val out = runner.oneShot(if (isEdit) EDIT_PROMPT_SYSTEM else IMAGE_PROMPT_SYSTEM, request)
+            cleanPrompt(out).ifBlank { request }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            runner.invalidateConversation()
+            request
+        }
+    }
+
+    private fun cleanPrompt(raw: String): String {
+        var t = raw.replace("```", " ").lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" ")
+        t = t.replace(Regex("^(final |image |edit )?(prompt|instruction)\\s*:\\s*", RegexOption.IGNORE_CASE), "")
+        t = t.trim().trim('"', '\'', '`', '*', ' ')
+        return t.take(700)
+    }
+
     fun deleteGenerated(file: File) {
         file.delete()
         galleryVersion++
@@ -345,5 +413,25 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         genJob?.cancel()
         runner.closeAll()
         super.onCleared()
+    }
+
+    private companion object {
+        const val IMAGE_PROMPT_SYSTEM =
+            "You write prompts for an AI image generator. The user's request may be in Hindi, Hinglish " +
+                "(Hindi written in Roman letters) or English. Rewrite it as ONE detailed English image prompt " +
+                "of at most 60 words. Keep every subject, object, colour, number, place and style the user " +
+                "mentioned exactly as asked. You may add short visual details (lighting, composition, " +
+                "quality) only where the user left them open. Never add people or things the user did not " +
+                "ask for. If the request is already a good English prompt, keep it almost unchanged. " +
+                "Output only the prompt, with no quotes and no explanation."
+
+        const val EDIT_PROMPT_SYSTEM =
+            "You write instructions for an AI photo editor. The user has uploaded a photo and describes, " +
+                "in Hindi, Hinglish (Hindi written in Roman letters) or English, what to change in it. " +
+                "Rewrite that as ONE short, clear English edit instruction of at most 40 words, for example: " +
+                "\"Change the shirt to red. Keep the person's face, pose, background and everything else " +
+                "exactly the same.\" Describe only the change the user asked for and always say that " +
+                "everything else must stay the same. Never invent other changes. " +
+                "Output only the instruction, with no quotes and no explanation."
     }
 }

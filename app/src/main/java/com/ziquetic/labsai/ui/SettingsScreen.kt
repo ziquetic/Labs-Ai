@@ -17,6 +17,8 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -97,7 +99,22 @@ fun SettingsScreen(vm: ChatViewModel, onBack: () -> Unit) {
 
         Spacer(Modifier.height(22.dp))
         SectionTitle("Images (Lab Images)")
-        Label("Image model")
+        Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Label("Instruction samajhne me Lab Mini ki madad")
+                Hint("Hindi/Hinglish likhne par Lab Mini use English prompt me badalta hai, tab image tumhare kehne jaisi banti hai. Lab Mini downloaded hona chahiye.")
+            }
+            Switch(
+                checked = s.enhancePrompt,
+                onCheckedChange = { on -> AppSettings.update { it.copy(enhancePrompt = on) } },
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Black, checkedTrackColor = White,
+                    uncheckedThumbColor = Muted, uncheckedTrackColor = Line
+                )
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+        Label("Image model (sirf naya image banane ke liye)")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ImageGen.models.forEach { (id, name) ->
                 FilterChip(
@@ -119,7 +136,7 @@ fun SettingsScreen(vm: ChatViewModel, onBack: () -> Unit) {
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
         )
         TextButton(onClick = { AppSettings.update { it.copy(imageToken = tokenDraft.trim()) } }) { Text("Save token", color = White) }
-        Hint("Free account (auth.pollinations.ai) ka token daalne par wait aur watermark kam/ khatam ho sakte hain.")
+        Hint("Optional. Free account (enter.pollinations.ai) ka token daalne par limit/wait kam ho sakta hai aur photo edit ke aur models khulte hain.")
 
         Spacer(Modifier.height(22.dp))
         SectionTitle("Data")

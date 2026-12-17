@@ -99,6 +99,37 @@ class LlmRunner(private val context: Context) {
         return c.sendMessageAsync(Contents.of(parts)).map { it.toString() }.flowOn(Dispatchers.Default)
     }
 
+    /**
+     * A short, stateless request (used to turn Hinglish into an English image prompt). The engine
+     * handles one conversation at a time, so the chat conversation is dropped first; the next chat
+     * turn rebuilds it from the saved history.
+     */
+    suspend fun oneShot(systemPrompt: String, userText: String, temperature: Float = 0.3f): String =
+        withContext(Dispatchers.Default) {
+            val e = engine ?: throw IllegalStateException("Model load nahi hua")
+            invalidateConversation()
+            val config = ConversationConfig(
+                systemInstruction = Contents.of(systemPrompt),
+                samplerConfig = SamplerConfig(topK = 40, topP = 0.9, temperature = temperature.toDouble())
+            )
+            val c = e.createConversation(config)
+            try {
+                val sb = StringBuilder()
+                c.sendMessageAsync(Contents.of(listOf<Content>(Content.Text(userText)))).collect { sb.append(it.toString()) }
+                sb.toString().trim()
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                runCatching { c.cancelProcess() }
+                throw ce
+            } finally {
+                runCatching { c.close() }
+            }
+        }
+
+    /** Asks the engine to stop the reply that is currently being generated (if any). */
+    fun cancelGeneration() {
+        runCatching { conversation?.cancelProcess() }
+    }
+
     /** Call after a reply finished so the next turn can reuse the live conversation. */
     fun commit(newKey: String) {
         if (conversation != null) conversationKey = newKey

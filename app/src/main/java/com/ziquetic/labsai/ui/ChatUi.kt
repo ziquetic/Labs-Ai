@@ -31,6 +31,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Close
@@ -222,6 +223,14 @@ private fun ImageResult(m: ChatMessage, onOpenImage: (File) -> Unit) {
                 contentScale = ContentScale.Fit,
                 maxPx = 1024
             )
+            if (m.text.isNotBlank()) {
+                SelectionContainer {
+                    Text(
+                        "Prompt: " + m.text, color = Muted, fontSize = 12.sp, lineHeight = 17.sp,
+                        maxLines = 5, modifier = Modifier.padding(top = 8.dp, start = 2.dp, end = 2.dp)
+                    )
+                }
+            }
             Row(Modifier.padding(top = 4.dp)) {
                 IconButton(onClick = {
                     val ok = Media.saveToGallery(context, file)
@@ -271,6 +280,9 @@ fun Composer(
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(4)) { uris ->
         uris.forEach { vm.attachImage(it) }
     }
+    val singlePhotoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) vm.attachImage(uri)
+    }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.attachFile(uri)
     }
@@ -317,7 +329,15 @@ fun Composer(
                             )
                         }
                     } else {
-                        Spacer(Modifier.size(38.dp))
+                        // Lab Images: pick the one photo you want to edit.
+                        IconButton(
+                            onClick = {
+                                singlePhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            },
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Icon(Icons.Default.AddPhotoAlternate, "Edit ke liye photo daalo", tint = White, modifier = Modifier.size(24.dp))
+                        }
                     }
                 }
                 Spacer(Modifier.size(6.dp))
@@ -334,7 +354,11 @@ fun Composer(
                             Box(Modifier.padding(top = 4.dp)) {
                                 if (vm.input.isEmpty()) {
                                     Text(
-                                        if (selectedModel == LabModel.IMAGES) "Image ka description likho" else "Message labs",
+                                        when {
+                                            selectedModel == LabModel.MINI -> "Message labs"
+                                            vm.pending.isNotEmpty() -> "Kya change karna hai? (jaise: shirt laal kar do)"
+                                            else -> "Image ka description likho, ya photo daal ke edit karo"
+                                        },
                                         color = Muted, fontSize = 15.sp
                                     )
                                 }

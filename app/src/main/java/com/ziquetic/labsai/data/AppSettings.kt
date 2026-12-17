@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 
 enum class LabModel(val title: String, val subtitle: String) {
     MINI("Lab Mini", "Gemma 4 E2B · on-device"),
-    IMAGES("Lab Images", "Free online image generator")
+    IMAGES("Lab Images", "Image banao + apni photo edit karo · free online")
 }
 
 enum class Processor(val label: String) {
@@ -22,6 +22,8 @@ data class SettingsValues(
     val processor: Processor = Processor.AUTO,
     val imageModel: String = "flux",
     val imageToken: String = "",
+    /** Let Lab Mini (Gemma) rewrite Hindi/Hinglish image requests as a clear English prompt. */
+    val enhancePrompt: Boolean = true,
     val selectedModel: LabModel = LabModel.MINI
 )
 
@@ -46,6 +48,7 @@ object AppSettings {
                 .getOrDefault(Processor.AUTO),
             imageModel = prefs.getString("image_model", "flux") ?: "flux",
             imageToken = prefs.getString("image_token", "") ?: "",
+            enhancePrompt = prefs.getBoolean("enhance_prompt", true),
             selectedModel = runCatching { LabModel.valueOf(prefs.getString("selected_model", "MINI")!!) }
                 .getOrDefault(LabModel.MINI)
         )
@@ -60,6 +63,7 @@ object AppSettings {
             .putString("processor", v.processor.name)
             .putString("image_model", v.imageModel)
             .putString("image_token", v.imageToken)
+            .putBoolean("enhance_prompt", v.enhancePrompt)
             .putString("selected_model", v.selectedModel.name)
             .apply()
     }

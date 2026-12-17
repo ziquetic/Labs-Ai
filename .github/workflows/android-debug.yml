@@ -9,27 +9,6 @@ permissions:
   contents: read
 
 jobs:
-  inspect:
-    runs-on: ubuntu-24.04
-    continue-on-error: true
-    steps:
-      - name: Inspect LiteRT-LM API
-        shell: bash
-        run: |
-          M=https://dl.google.com/android/maven2
-          V=0.19.1
-          mkdir -p /tmp/aar && cd /tmp/aar
-          curl -sf -o a.aar $M/com/google/ai/edge/litertlm/litertlm-android/$V/litertlm-android-$V.aar
-          unzip -q -o a.aar classes.jar
-          for c in Message Content Content\$Text Content\$ImageBytes Contents Conversation ConversationConfig EngineConfig SamplerConfig Backend\$GPU; do
-            echo "=== $c ==="
-            javap -classpath classes.jar -p "com.google.ai.edge.litertlm.$c" 2>&1 | head -40
-          done
-          echo "=== Message.toString bytecode ==="
-          javap -classpath classes.jar -p -c com.google.ai.edge.litertlm.Message 2>&1 | grep -A25 "String toString()" | head -40
-          echo "=== Contents.toString bytecode ==="
-          javap -classpath classes.jar -p -c com.google.ai.edge.litertlm.Contents 2>&1 | grep -A25 "String toString()" | head -40
-
   build:
     runs-on: ubuntu-24.04
     steps:
