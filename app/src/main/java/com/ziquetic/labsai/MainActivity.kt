@@ -1,144 +1,195 @@
 package com.ziquetic.labsai
 
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-
-private val Black = Color(0xFF000000)
-private val Panel = Color(0xFF111111)
-private val SoftPanel = Color(0xFF191919)
-private val White = Color(0xFFF7F7F7)
-private val Muted = Color(0xFF858585)
-private val Line = Color(0xFF292929)
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ziquetic.labsai.data.AppSettings
+import com.ziquetic.labsai.data.ChatStore
+import com.ziquetic.labsai.data.ChatSummary
+import com.ziquetic.labsai.data.DlState
+import com.ziquetic.labsai.data.LabModel
+import com.ziquetic.labsai.data.ModelStore
+import com.ziquetic.labsai.ui.Black
+import com.ziquetic.labsai.ui.Composer
+import com.ziquetic.labsai.ui.ErrorRed
+import com.ziquetic.labsai.ui.ImageViewer
+import com.ziquetic.labsai.ui.ImagesScreen
+import com.ziquetic.labsai.ui.LabsTheme
+import com.ziquetic.labsai.ui.Line
+import com.ziquetic.labsai.ui.MessageList
+import com.ziquetic.labsai.ui.ModelBanner
+import com.ziquetic.labsai.ui.ModelsScreen
+import com.ziquetic.labsai.ui.Muted
+import com.ziquetic.labsai.ui.Panel
+import com.ziquetic.labsai.ui.PrimaryButton
+import com.ziquetic.labsai.ui.SettingsScreen
+import com.ziquetic.labsai.ui.SoftPanel
+import com.ziquetic.labsai.ui.White
+import java.io.File
 
 class MainActivity : ComponentActivity() {
+    private val vm: ChatViewModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         window.statusBarColor = android.graphics.Color.BLACK
         window.navigationBarColor = android.graphics.Color.BLACK
-        setContent { LabsApp() }
+        setContent { LabsTheme { LabsApp(vm) } }
     }
 }
 
-private enum class LabModel(val title: String, val subtitle: String) {
-    MINI("Lab Mini", "Gemma 3 4B"),
-    IMAGES("Lab Images", "Stable Diffusion 1.5")
-}
+private enum class Screen { CHAT, MODELS, IMAGES, SETTINGS }
 
 @Composable
-private fun LabsApp() {
+private fun LabsApp(vm: ChatViewModel) {
+    val context = LocalContext.current
     var drawerOpen by remember { mutableStateOf(false) }
     var modelPickerOpen by remember { mutableStateOf(false) }
-    var modelsScreen by remember { mutableStateOf(false) }
-    var imagesScreen by remember { mutableStateOf(false) }
-    var selectedModel by remember { mutableStateOf(LabModel.MINI) }
-    var message by remember { mutableStateOf("") }
+    var screen by rememberSaveable { mutableStateOf(Screen.CHAT) }
+    var viewerFile by remember { mutableStateOf<File?>(null) }
+    var viewerDeletable by remember { mutableStateOf(false) }
+
+    val settings by AppSettings.state.collectAsState()
+    val dl by ModelStore.states.collectAsState()
+    val chats by ChatStore.summaries.collectAsStateWithLifecycle()
+    val modelReady = dl[ModelStore.GEMMA.id] is DlState.Ready
+
+    LaunchedEffect(Unit) {
+        vm.events.collect { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
+    }
+
+    BackHandler(enabled = drawerOpen || screen != Screen.CHAT) {
+        if (drawerOpen) drawerOpen = false else screen = Screen.CHAT
+    }
 
     Box(Modifier.fillMaxSize().background(Black)) {
         Column(Modifier.fillMaxSize()) {
             TopBar(
                 onMenu = { drawerOpen = true },
-                onNewChat = {
-                    message = ""
-                    modelsScreen = false
-                    imagesScreen = false
-                }
+                onNewChat = { vm.newChat(); screen = Screen.CHAT }
             )
-            when {
-                modelsScreen -> ModelsScreen(
-                    onBack = { modelsScreen = false },
-                    onSelect = { selectedModel = it; modelsScreen = false }
-                )
-                imagesScreen -> ImagesScreen(onBack = { imagesScreen = false })
-                else -> Box(Modifier.weight(1f).fillMaxWidth()) {
-                    // Intentionally keep the conversation canvas empty, matching the supplied reference.
-                    Composer(
-                        message = message,
-                        onMessageChange = { message = it },
-                        selectedModel = selectedModel,
-                        onModelClick = { modelPickerOpen = true },
-                        modifier = Modifier.align(Alignment.BottomCenter)
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                when (screen) {
+                    Screen.CHAT -> Column(Modifier.fillMaxSize()) {
+                        MessageList(
+                            vm = vm,
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            onOpenImage = { viewerFile = it; viewerDeletable = false }
+                        )
+                        if (settings.selectedModel == LabModel.MINI && !modelReady) {
+                            ModelBanner(onGoModels = { screen = Screen.MODELS })
+                        }
+                        Composer(
+                            vm = vm,
+                            selectedModel = settings.selectedModel,
+                            onModelClick = { modelPickerOpen = true }
+                        )
+                    }
+                    Screen.MODELS -> ModelsScreen(vm, onBack = { screen = Screen.CHAT }, onSelected = { screen = Screen.CHAT })
+                    Screen.IMAGES -> ImagesScreen(
+                        vm = vm,
+                        onBack = { screen = Screen.CHAT },
+                        onCreate = { vm.selectModel(LabModel.IMAGES); vm.newChat(); screen = Screen.CHAT },
+                        onOpen = { viewerFile = it; viewerDeletable = true }
                     )
+                    Screen.SETTINGS -> SettingsScreen(vm, onBack = { screen = Screen.CHAT })
                 }
             }
         }
 
-        AnimatedVisibility(visible = drawerOpen) {
-            Row(Modifier.fillMaxSize()) {
-                Column(
-                    Modifier.fillMaxHeight().fillMaxWidth(0.82f)
-                        .background(Panel).padding(horizontal = 20.dp, vertical = 22.dp)
-                ) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Labs", color = White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
-                        IconButton(onClick = { drawerOpen = false }) {
-                            Icon(Icons.Default.Close, null, tint = White)
-                        }
-                    }
-                    Spacer(Modifier.height(28.dp))
-                    DrawerItem(Icons.Default.Edit, "New Chat") {
-                        modelsScreen = false; imagesScreen = false; message = ""; drawerOpen = false
-                    }
-                    DrawerItem(Icons.Default.Image, "Images") {
-                        imagesScreen = true; modelsScreen = false; drawerOpen = false
-                    }
-                    DrawerItem(Icons.Default.Memory, "Models") {
-                        modelsScreen = true; imagesScreen = false; drawerOpen = false
-                    }
-                    Spacer(Modifier.height(24.dp))
-                    HorizontalDivider(color = Line)
-                    Spacer(Modifier.height(18.dp))
-                    Text("Recent Chats", color = Muted, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    Spacer(Modifier.height(12.dp))
-                    Text("No conversations yet", color = Color(0xFF626262), fontSize = 14.sp)
-                    Spacer(Modifier.weight(1f))
-                    DrawerItem(Icons.Default.Settings, "Settings") { drawerOpen = false }
-                }
-                Box(
-                    Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.58f))
-                        .clickable { drawerOpen = false }
-                )
-            }
+        AnimatedVisibility(
+            visible = drawerOpen,
+            enter = slideInHorizontally { -it },
+            exit = slideOutHorizontally { -it }
+        ) {
+            Drawer(
+                chats = chats,
+                currentId = vm.currentChatId,
+                onClose = { drawerOpen = false },
+                onNewChat = { vm.newChat(); screen = Screen.CHAT; drawerOpen = false },
+                onImages = { screen = Screen.IMAGES; drawerOpen = false },
+                onModels = { screen = Screen.MODELS; drawerOpen = false },
+                onSettings = { screen = Screen.SETTINGS; drawerOpen = false },
+                onOpenChat = { vm.openChat(it); screen = Screen.CHAT; drawerOpen = false },
+                onDeleteChat = { vm.deleteChat(it) },
+                onRenameChat = { id, title -> vm.renameChat(id, title) }
+            )
         }
 
         if (modelPickerOpen) {
             ModelPicker(
-                selected = selectedModel,
+                selected = settings.selectedModel,
                 onDismiss = { modelPickerOpen = false },
-                onSelect = { selectedModel = it; modelPickerOpen = false }
+                onSelect = { vm.selectModel(it); modelPickerOpen = false }
+            )
+        }
+
+        viewerFile?.let { f ->
+            ImageViewer(
+                file = f,
+                onClose = { viewerFile = null },
+                onDelete = if (viewerDeletable) ({ vm.deleteGenerated(f) }) else null
             )
         }
     }
@@ -165,73 +216,99 @@ private fun TopBar(onMenu: () -> Unit, onNewChat: () -> Unit) {
 }
 
 @Composable
-private fun Composer(
-    message: String,
-    onMessageChange: (String) -> Unit,
-    selectedModel: LabModel,
-    onModelClick: () -> Unit,
-    modifier: Modifier = Modifier
+private fun Drawer(
+    chats: List<ChatSummary>,
+    currentId: String?,
+    onClose: () -> Unit,
+    onNewChat: () -> Unit,
+    onImages: () -> Unit,
+    onModels: () -> Unit,
+    onSettings: () -> Unit,
+    onOpenChat: (String) -> Unit,
+    onDeleteChat: (String) -> Unit,
+    onRenameChat: (String, String) -> Unit
 ) {
-    Column(modifier.fillMaxWidth().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
-        Row(
-            Modifier.fillMaxWidth().background(SoftPanel, RoundedCornerShape(30.dp))
-                .padding(start = 17.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
+    var renameTarget by remember { mutableStateOf<ChatSummary?>(null) }
+    var renameText by remember { mutableStateOf("") }
+
+    Row(Modifier.fillMaxSize()) {
+        Column(
+            Modifier.fillMaxHeight().fillMaxWidth(0.82f).background(Panel)
+                .statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 22.dp)
         ) {
-            IconButton(onClick = { }, modifier = Modifier.size(34.dp)) {
-                Icon(Icons.Default.Add, "Add attachment", tint = White, modifier = Modifier.size(26.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Labs", color = White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+                IconButton(onClick = onClose) { Icon(Icons.Default.Close, null, tint = White) }
             }
-            Spacer(Modifier.width(9.dp))
-            Column(Modifier.weight(1f)) {
-                BasicTextField(
-                    value = message,
-                    onValueChange = onMessageChange,
-                    modifier = Modifier.fillMaxWidth(),
-                    textStyle = LocalTextStyle.current.copy(color = White, fontSize = 15.sp),
-                    cursorBrush = SolidColor(White),
-                    singleLine = true,
-                    decorationBox = { inner ->
+            Spacer(Modifier.height(20.dp))
+            DrawerItem(Icons.Default.Edit, "New Chat", onNewChat)
+            DrawerItem(Icons.Default.Image, "Images", onImages)
+            DrawerItem(Icons.Default.Memory, "Models", onModels)
+            Spacer(Modifier.height(12.dp))
+            HorizontalDivider(color = Line)
+            Spacer(Modifier.height(16.dp))
+            Text("Recent Chats", color = Muted, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.height(8.dp))
+            if (chats.isEmpty()) {
+                Text("No conversations yet", color = Color(0xFF626262), fontSize = 14.sp)
+            }
+            LazyColumn(Modifier.weight(1f)) {
+                items(chats, key = { it.id }) { c ->
+                    var menu by remember { mutableStateOf(false) }
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .background(if (c.id == currentId) SoftPanel else Color.Transparent, RoundedCornerShape(12.dp))
+                            .clickable { onOpenChat(c.id) }
+                            .padding(start = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            c.title, color = White, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(vertical = 12.dp)
+                        )
                         Box {
-                            if (message.isEmpty()) Text("Message labs", color = Muted, fontSize = 15.sp)
-                            inner()
+                            IconButton(onClick = { menu = true }, modifier = Modifier.size(40.dp)) {
+                                Icon(Icons.Default.MoreVert, "Chat options", tint = Muted, modifier = Modifier.size(20.dp))
+                            }
+                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                DropdownMenuItem(text = { Text("Rename") }, onClick = {
+                                    menu = false; renameTarget = c; renameText = c.title
+                                })
+                                DropdownMenuItem(text = { Text("Delete", color = ErrorRed) }, onClick = {
+                                    menu = false; onDeleteChat(c.id)
+                                })
+                            }
                         }
                     }
-                )
-                Spacer(Modifier.height(7.dp))
-                Row(
-                    Modifier.clickable(onClick = onModelClick)
-                        .background(Color(0xFF262626), RoundedCornerShape(20.dp))
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        if (selectedModel == LabModel.MINI) Icons.Default.Memory else Icons.Default.Image,
-                        null, tint = White, modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(selectedModel.title, color = White, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                    Text("  ▾", color = Muted, fontSize = 11.sp)
                 }
             }
-            Spacer(Modifier.width(8.dp))
-            IconButton(
-                onClick = { },
-                modifier = Modifier.size(42.dp).background(White, CircleShape)
-            ) {
-                Icon(Icons.Default.ArrowUpward, "Send", tint = Black, modifier = Modifier.size(23.dp))
-            }
+            DrawerItem(Icons.Default.Settings, "Settings", onSettings)
         }
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.58f)).clickable(onClick = onClose))
+    }
+
+    renameTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { renameTarget = null },
+            containerColor = Panel,
+            title = { Text("Chat ka naam", color = White) },
+            text = { OutlinedTextField(value = renameText, onValueChange = { renameText = it }, singleLine = true) },
+            confirmButton = {
+                TextButton(onClick = { onRenameChat(target.id, renameText); renameTarget = null }) { Text("Save", color = White) }
+            },
+            dismissButton = { TextButton(onClick = { renameTarget = null }) { Text("Cancel", color = Muted) } }
+        )
     }
 }
 
 @Composable
-private fun DrawerItem(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
-    onClick: () -> Unit
-) {
+private fun DrawerItem(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 15.dp),
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(icon, null, tint = White, modifier = Modifier.size(21.dp))
@@ -241,87 +318,23 @@ private fun DrawerItem(
 }
 
 @Composable
-private fun ModelsScreen(onBack: () -> Unit, onSelect: (LabModel) -> Unit) {
-    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 18.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.Default.Close, "Back", tint = White) }
-            Text("Models", color = White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-        }
-        Spacer(Modifier.height(22.dp))
-        Text("Available models", color = Muted, fontSize = 13.sp)
-        Spacer(Modifier.height(14.dp))
-        ModelCard(LabModel.MINI, "Text & chat model", onSelect)
-        Spacer(Modifier.height(12.dp))
-        ModelCard(LabModel.IMAGES, "Image generation model", onSelect)
-        Spacer(Modifier.height(18.dp))
-        Text("Model downloads will be available in a future update.", color = Muted, fontSize = 12.sp)
-    }
-}
-
-@Composable
-private fun ModelCard(model: LabModel, description: String, onSelect: (LabModel) -> Unit) {
-    Column(
-        Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(18.dp))
-            .clickable { onSelect(model) }.padding(17.dp)
+private fun ModelPicker(selected: LabModel, onDismiss: () -> Unit, onSelect: (LabModel) -> Unit) {
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.size(44.dp).background(SoftPanel, RoundedCornerShape(13.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    if (model == LabModel.MINI) Icons.Default.Memory else Icons.Default.Image,
-                    null, tint = White, modifier = Modifier.size(23.dp)
-                )
-            }
-            Spacer(Modifier.width(13.dp))
-            Column(Modifier.weight(1f)) {
-                Text(model.title, color = White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(3.dp))
-                Text(model.subtitle, color = Muted, fontSize = 13.sp)
-            }
-            Text("Select", color = White, fontSize = 13.sp)
-        }
-        Spacer(Modifier.height(12.dp))
-        Text(description, color = Muted, fontSize = 12.sp)
-    }
-}
-
-@Composable
-private fun ImagesScreen(onBack: () -> Unit) {
-    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 18.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.Default.Close, "Back", tint = White) }
-            Text("Images", color = White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-        }
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("Choose Lab Images from the model selector to get started.", color = Muted, fontSize = 14.sp)
-        }
-    }
-}
-
-@Composable
-private fun ModelPicker(
-    selected: LabModel,
-    onDismiss: () -> Unit,
-    onSelect: (LabModel) -> Unit
-) {
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 22.dp)
                 .background(Panel, RoundedCornerShape(24.dp)).padding(20.dp)
         ) {
             Text("Choose a model", color = White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(15.dp))
-            LabModel.values().forEach { model ->
+            LabModel.entries.forEach { model ->
                 Row(
                     Modifier.fillMaxWidth().clickable { onSelect(model) }.padding(vertical = 13.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        if (model == LabModel.MINI) Icons.Default.Memory else Icons.Default.Image,
-                        null, tint = White
-                    )
+                    Icon(if (model == LabModel.MINI) Icons.Default.Memory else Icons.Default.Image, null, tint = White)
                     Spacer(Modifier.width(13.dp))
                     Column(Modifier.weight(1f)) {
                         Text(model.title, color = White, fontSize = 15.sp, fontWeight = FontWeight.Medium)

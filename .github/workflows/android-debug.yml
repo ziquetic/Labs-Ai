@@ -3,7 +3,10 @@ name: Build Labs AI APK
 on:
   workflow_dispatch:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, 'claude/**' ]
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -29,6 +32,26 @@ jobs:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
           accept-android-sdk-licenses: true
 
+      - name: Prepare fixed signing key (optional)
+        env:
+          KS_B64: ${{ secrets.LABS_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.LABS_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.LABS_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.LABS_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/labs.jks"
+            {
+              echo "LABS_KEYSTORE_PATH=$RUNNER_TEMP/labs.jks"
+              echo "LABS_KEYSTORE_PASSWORD=$KS_PASS"
+              echo "LABS_KEY_ALIAS=$KEY_ALIAS"
+              echo "LABS_KEY_PASSWORD=$KEY_PASS"
+            } >> "$GITHUB_ENV"
+            echo "Using fixed signing key."
+          else
+            echo "No signing secrets set; APK will use the default debug key."
+          fi
+
       - name: Build debug APK (retry on repository rate limits)
         shell: bash
         run: |
@@ -44,6 +67,10 @@ jobs:
           done
           echo "Build failed after 4 attempts"
           exit 1
+
+      - name: Show resolved LiteRT-LM version
+        if: always()
+        run: gradle --no-daemon -q :app:dependencies --configuration debugRuntimeClasspath | grep -i litertlm | head -5 || true
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
