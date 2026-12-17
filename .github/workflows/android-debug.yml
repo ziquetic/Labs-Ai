@@ -55,17 +55,17 @@ jobs:
       - name: Build debug APK (retry on repository rate limits)
         shell: bash
         run: |
-          for attempt in 1 2 3 4; do
-            echo "Build attempt $attempt of 4"
-            if gradle --no-daemon --max-workers=2 assembleDebug; then
+          for attempt in 1 2; do
+            echo "Build attempt $attempt of 2"
+            if gradle --no-daemon --max-workers=2 assembleDebug --stacktrace; then
               exit 0
             fi
-            if [ "$attempt" -lt 4 ]; then
+            if [ "$attempt" -lt 2 ]; then
               echo "Build failed; waiting 60 seconds before retry..."
               sleep 60
             fi
           done
-          echo "Build failed after 4 attempts"
+          echo "Build failed after 2 attempts"
           exit 1
 
       - name: Show resolved LiteRT-LM version
