@@ -13,26 +13,22 @@ jobs:
     runs-on: ubuntu-24.04
     continue-on-error: true
     steps:
-      - name: Inspect LiteRT-LM / AGP / R8 versions
+      - name: Inspect LiteRT-LM API
         shell: bash
         run: |
           M=https://dl.google.com/android/maven2
-          echo "== litertlm-android versions =="
-          curl -sf $M/com/google/ai/edge/litertlm/litertlm-android/maven-metadata.xml | grep -o "<version>[^<]*" | sed 's/<version>//' | tr '\n' ' '
-          echo; echo "== R8 versions (tail) =="
-          curl -sf $M/com/android/tools/r8/maven-metadata.xml | grep -o "<version>[^<]*" | sed 's/<version>//' | tail -25 | tr '\n' ' '
-          echo; echo "== AGP versions (tail) =="
-          curl -sf $M/com/android/tools/build/gradle/maven-metadata.xml | grep -o "<version>[^<]*" | sed 's/<version>//' | tail -25 | tr '\n' ' '
-          echo
+          V=0.19.1
           mkdir -p /tmp/aar && cd /tmp/aar
-          for v in $(curl -sf $M/com/google/ai/edge/litertlm/litertlm-android/maven-metadata.xml | grep -o "<version>[^<]*" | sed 's/<version>//' | tail -14); do
-            curl -sf -o a.aar $M/com/google/ai/edge/litertlm/litertlm-android/$v/litertlm-android-$v.aar || { echo "$v: no aar"; continue; }
-            rm -rf x && mkdir x && unzip -q -o a.aar classes.jar -d x 2>/dev/null
-            cls=$(unzip -l x/classes.jar 2>/dev/null | awk '{print $4}' | grep 'litertlm/Engine.class' | head -1)
-            major=$(unzip -p x/classes.jar "$cls" 2>/dev/null | head -c 8 | od -An -tu1 | awk '{print $8}')
-            deps=$(curl -sf $M/com/google/ai/edge/litertlm/litertlm-android/$v/litertlm-android-$v.pom | tr -d '\n ' | grep -o 'kotlin-[a-z]*</artifactId><version>[^<]*' | sed 's/<\/artifactId><version>/=/' | tr '\n' ' ')
-            echo "$v: classMajor=$major  $deps"
+          curl -sf -o a.aar $M/com/google/ai/edge/litertlm/litertlm-android/$V/litertlm-android-$V.aar
+          unzip -q -o a.aar classes.jar
+          for c in Message Content Content\$Text Content\$ImageBytes Contents Conversation ConversationConfig EngineConfig SamplerConfig Backend\$GPU; do
+            echo "=== $c ==="
+            javap -classpath classes.jar -p "com.google.ai.edge.litertlm.$c" 2>&1 | head -40
           done
+          echo "=== Message.toString bytecode ==="
+          javap -classpath classes.jar -p -c com.google.ai.edge.litertlm.Message 2>&1 | grep -A25 "String toString()" | head -40
+          echo "=== Contents.toString bytecode ==="
+          javap -classpath classes.jar -p -c com.google.ai.edge.litertlm.Contents 2>&1 | grep -A25 "String toString()" | head -40
 
   build:
     runs-on: ubuntu-24.04
