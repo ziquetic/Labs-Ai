@@ -1,6 +1,7 @@
 package com.ziquetic.labsai
 
 import android.os.Bundle
+import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -18,10 +19,12 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -56,6 +59,7 @@ private enum class LabModel(val title: String, val subtitle: String) {
 
 @Composable
 private fun LabsApp() {
+    val context = LocalContext.current
     var drawerOpen by remember { mutableStateOf(false) }
     var modelPickerOpen by remember { mutableStateOf(false) }
     var modelsScreen by remember { mutableStateOf(false) }
@@ -117,6 +121,10 @@ private fun LabsApp() {
                     }
                     DrawerItem(Icons.Default.Memory, "Models") {
                         modelsScreen = true; imagesScreen = false; drawerOpen = false
+                    }
+                    DrawerItem(Icons.Default.Mic, "Voice Chat") {
+                        drawerOpen = false
+                        context.startActivity(Intent(context, VoiceAssistantActivity::class.java))
                     }
                     Spacer(Modifier.height(24.dp))
                     HorizontalDivider(color = Line)
